@@ -66,7 +66,9 @@ impl MidiInput {
                 }
             },
             (),
-        )?;
+        )
+        // midir's connect error is not Sync on ALSA, so `?` cannot convert it
+        .map_err(|e| anyhow!("{e}"))?;
 
         eprintln!("Connected to MIDI port: {}", port_name);
 
