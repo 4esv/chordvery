@@ -4,6 +4,13 @@ version = "0.1.0"
 edition = "2021"
 description = "TUI chord finder with MIDI input and progression suggestions"
 license = "MIT"
+repository = "https://github.com/4esv/chordvery"
+homepage = "https://github.com/4esv/chordvery"
+readme = "README.md"
+keywords = ["midi", "chords", "music", "tui", "piano"]
+categories = ["command-line-utilities", "multimedia::audio"]
+rust-version = "1.88"
+include = ["src/**", "/Cargo.toml", "/LICENSE", "/README.md"]
 
 [dependencies]
 # Terminal UI
@@ -19,5 +26,3 @@ clap = { version = "4", features = ["derive"] }
 # Utilities
 anyhow = "1.0"
 thiserror = "2"
-
-[dev-dependencies]

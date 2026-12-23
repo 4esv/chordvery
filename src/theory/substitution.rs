@@ -38,7 +38,12 @@ pub struct Substitution {
 }
 
 impl Substitution {
-    fn new(name: &'static str, chord: Chord, explanation: &'static str, category: SubCategory) -> Self {
+    fn new(
+        name: &'static str,
+        chord: Chord,
+        explanation: &'static str,
+        category: SubCategory,
+    ) -> Self {
         Self {
             name,
             chord,
@@ -218,7 +223,7 @@ fn parallel(chord: &Chord) -> Option<Substitution> {
 
     Some(Substitution::new(
         "parallel",
-        Chord::new(chord.root.clone(), new_quality),
+        Chord::new(chord.root, new_quality),
         explanation,
         SubCategory::Color,
     ))

@@ -43,32 +43,33 @@ impl MidiInput {
         let held_notes = Arc::new(Mutex::new(HashSet::new()));
         let held_notes_clone = Arc::clone(&held_notes);
 
-        let connection = midi_in.connect(
-            port,
-            "chordvery-input",
-            move |_timestamp, message, _| {
-                if message.len() >= 3 {
-                    let status = message[0] & 0xF0;
-                    let note = message[1];
-                    let velocity = message[2];
+        let connection = midi_in
+            .connect(
+                port,
+                "chordvery-input",
+                move |_timestamp, message, _| {
+                    if message.len() >= 3 {
+                        let status = message[0] & 0xF0;
+                        let note = message[1];
+                        let velocity = message[2];
 
-                    let mut notes = held_notes_clone.lock().unwrap();
+                        let mut notes = held_notes_clone.lock().unwrap();
 
-                    match status {
-                        0x90 if velocity > 0 => {
-                            notes.insert(note);
+                        match status {
+                            0x90 if velocity > 0 => {
+                                notes.insert(note);
+                            }
+                            0x80 | 0x90 => {
+                                notes.remove(&note);
+                            }
+                            _ => {}
                         }
-                        0x80 | 0x90 => {
-                            notes.remove(&note);
-                        }
-                        _ => {}
                     }
-                }
-            },
-            (),
-        )
-        // midir's connect error is not Sync on ALSA, so `?` cannot convert it
-        .map_err(|e| anyhow!("{e}"))?;
+                },
+                (),
+            )
+            // midir's connect error is not Sync on ALSA, so `?` cannot convert it
+            .map_err(|e| anyhow!("{e}"))?;
 
         eprintln!("Connected to MIDI port: {}", port_name);
 

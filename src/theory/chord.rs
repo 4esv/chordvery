@@ -58,21 +58,33 @@ impl Chord {
             // Extended intervals - check for notes an octave+ above
             let extended_intervals: HashSet<u8> = notes
                 .iter()
-                .filter_map(|&n| {
+                .map(|&n| {
                     let pc = n % 12;
                     let interval_from_root = (pc + 12 - potential_root) % 12;
                     // If this note could be an extension (9, 11, 13), check if it's actually higher
                     if interval_from_root == 2 {
                         // Could be 9th (14)
-                        Some(if n > lowest_note + 12 { 14 } else { 2 })
+                        if n > lowest_note + 12 {
+                            14
+                        } else {
+                            2
+                        }
                     } else if interval_from_root == 5 {
                         // Could be 11th (17)
-                        Some(if n > lowest_note + 12 { 17 } else { 5 })
+                        if n > lowest_note + 12 {
+                            17
+                        } else {
+                            5
+                        }
                     } else if interval_from_root == 9 {
                         // Could be 13th (21) or 6th
-                        Some(if n > lowest_note + 12 { 21 } else { 9 })
+                        if n > lowest_note + 12 {
+                            21
+                        } else {
+                            9
+                        }
                     } else {
-                        Some(interval_from_root)
+                        interval_from_root
                     }
                 })
                 .collect();
