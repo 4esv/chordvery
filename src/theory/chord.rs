@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use super::note::Note;
@@ -46,7 +47,9 @@ impl Chord {
         let lowest_pitch_class = lowest_note % 12;
 
         let mut best_match: Option<Chord> = None;
-        let mut best_score = 0;
+        // Fewest foreign notes, then fewest missing ones, then root position, then
+        // the order of `all_for_detection`.
+        let mut best_rank = None;
 
         for &potential_root in pitch_classes.iter() {
             // Basic intervals (mod 12) for triads and 7ths
@@ -89,9 +92,8 @@ impl Chord {
                 })
                 .collect();
 
-            for quality in Quality::all_for_detection() {
+            for (priority, quality) in Quality::all_for_detection().iter().enumerate() {
                 let essential = quality.essential_intervals();
-                let full_intervals = quality.intervals();
 
                 // Check if essential intervals are present
                 let essential_present = essential.iter().all(|&interval| {
@@ -109,25 +111,23 @@ impl Chord {
                     continue;
                 }
 
-                // Score based on how many of the full intervals are present
-                let full_mod: HashSet<u8> = full_intervals.iter().map(|&i| i % 12).collect();
-                let matching_notes = intervals.intersection(&full_mod).count();
-                let extra_notes = intervals.len() - matching_notes;
+                let full: HashSet<u8> = quality.intervals().iter().map(|&i| i % 12).collect();
+                let extra = intervals.difference(&full).count();
+                let missing = full.difference(&intervals).count();
 
-                // Penalize heavily for extra notes that don't belong
-                if extra_notes > 1 {
+                if extra > 1 {
                     continue;
                 }
 
                 let is_root_position = potential_root == lowest_pitch_class;
-                let complexity_bonus = full_intervals.len(); // More complex chords score higher
+                let rank = (
+                    Reverse(extra),
+                    Reverse(missing),
+                    is_root_position,
+                    Reverse(priority),
+                );
 
-                let score = if is_root_position { 20 } else { 10 }
-                    + complexity_bonus * 2
-                    + matching_notes * 3
-                    - extra_notes * 5;
-
-                if score > best_score {
+                if best_rank.is_none_or(|best| rank > best) {
                     let mut chord = Chord::new(Note::new(potential_root + 60), *quality);
 
                     if !is_root_position {
@@ -135,7 +135,7 @@ impl Chord {
                     }
 
                     best_match = Some(chord);
-                    best_score = score;
+                    best_rank = Some(rank);
                 }
             }
         }
@@ -328,6 +328,48 @@ mod tests {
         assert_eq!(chord.quality, Quality::Major);
         assert!(chord.bass.is_some());
         assert_eq!(chord.name(), "C/E");
+    }
+
+    #[test]
+    fn test_complete_chords_are_named_from_their_own_notes_in_any_inversion() {
+        for quality in Quality::all_for_detection() {
+            // Triads, sixths, sevenths and ninths: the shapes a hand can hold whole.
+            if quality.intervals().len() > 5 || *quality == Quality::Dom7Alt {
+                continue;
+            }
+            for root in 0..12u8 {
+                for inversion in 0..3 {
+                    let notes: HashSet<u8> = quality
+                        .intervals()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &step)| 48 + root + step + if i < inversion { 24 } else { 0 })
+                        .collect();
+                    let played: HashSet<u8> = notes.iter().map(|n| n % 12).collect();
+                    let chord = Chord::detect(&notes).unwrap();
+                    let named: HashSet<u8> = chord
+                        .quality
+                        .intervals()
+                        .iter()
+                        .map(|i| (chord.root.pitch_class() + i) % 12)
+                        .collect();
+                    assert_eq!(
+                        named,
+                        played,
+                        "{quality:?} on {root}, inversion {inversion}: named {}",
+                        chord.name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_inversions_are_not_taken_for_partial_chords() {
+        let name = |notes: &[u8]| Chord::detect(&notes_set(notes)).unwrap().name();
+        assert_eq!(name(&[63, 67, 72]), "Cm/D#");
+        assert_eq!(name(&[64, 67, 71, 72]), "Cmaj7/E");
+        assert_eq!(name(&[64, 67, 70, 72]), "C7/E");
     }
 
     #[test]
