@@ -1,12 +1,17 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::{anyhow, Result};
 use midir::{MidiInput as MidirInput, MidiInputConnection};
 
+/// The keys down after one of them moved, and when it did.
+type Change = (Instant, HashSet<u8>);
+
 pub struct MidiInput {
     _connection: Option<MidiInputConnection<()>>,
     held_notes: Arc<Mutex<HashSet<u8>>>,
+    changes: Arc<Mutex<Vec<Change>>>,
     port_name: String,
 }
 
@@ -15,6 +20,7 @@ impl MidiInput {
         Self {
             _connection: None,
             held_notes: Arc::new(Mutex::new(HashSet::new())),
+            changes: Arc::new(Mutex::new(Vec::new())),
             port_name: String::new(),
         }
     }
@@ -44,6 +50,8 @@ impl MidiInput {
 
         let held_notes = Arc::new(Mutex::new(HashSet::new()));
         let held_notes_clone = Arc::clone(&held_notes);
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let changes_clone = Arc::clone(&changes);
 
         let connection = midi_in
             .connect(
@@ -57,14 +65,14 @@ impl MidiInput {
 
                         let mut notes = held_notes_clone.lock().unwrap();
 
-                        match status {
-                            0x90 if velocity > 0 => {
-                                notes.insert(note);
-                            }
-                            0x80 | 0x90 => {
-                                notes.remove(&note);
-                            }
-                            _ => {}
+                        let moved = match status {
+                            0x90 if velocity > 0 => notes.insert(note),
+                            0x80 | 0x90 => notes.remove(&note),
+                            _ => false,
+                        };
+                        if moved {
+                            let change = (Instant::now(), notes.clone());
+                            changes_clone.lock().unwrap().push(change);
                         }
                     }
                 },
@@ -76,6 +84,7 @@ impl MidiInput {
         Ok(Self {
             _connection: Some(connection),
             held_notes,
+            changes,
             port_name,
         })
     }
@@ -96,6 +105,12 @@ impl MidiInput {
 
     pub fn held_notes(&self) -> HashSet<u8> {
         self.held_notes.lock().unwrap().clone()
+    }
+
+    /// Every change since the last call, oldest first, so a chord that comes and
+    /// goes between two screen updates is still seen.
+    pub fn take_changes(&self) -> Vec<Change> {
+        std::mem::take(&mut self.changes.lock().unwrap())
     }
 
     pub fn disconnect(&mut self) {

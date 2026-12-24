@@ -48,10 +48,14 @@ impl Chord {
 
         let mut best_match: Option<Chord> = None;
         // Fewest foreign notes, then fewest missing ones, then root position, then
-        // the order of `all_for_detection`.
+        // the order of `all_for_detection`, then the root nearest above the bass.
         let mut best_rank = None;
 
-        for &potential_root in pitch_classes.iter() {
+        for potential_root in (0..12).map(|step| (lowest_pitch_class + step) % 12) {
+            if !pitch_classes.contains(&potential_root) {
+                continue;
+            }
+
             // Basic intervals (mod 12) for triads and 7ths
             let intervals: HashSet<u8> = pitch_classes
                 .iter()
@@ -370,6 +374,19 @@ mod tests {
         assert_eq!(name(&[63, 67, 72]), "Cm/D#");
         assert_eq!(name(&[64, 67, 71, 72]), "Cmaj7/E");
         assert_eq!(name(&[64, 67, 70, 72]), "C7/E");
+    }
+
+    #[test]
+    fn test_a_chord_with_several_possible_roots_keeps_one_name() {
+        // B, D, F and G# are each the root of the same diminished seventh.
+        let name = || {
+            Chord::detect(&notes_set(&[48, 62, 65, 68, 71]))
+                .unwrap()
+                .name()
+        };
+        for _ in 0..40 {
+            assert_eq!(name(), "Ddim7/C");
+        }
     }
 
     #[test]
