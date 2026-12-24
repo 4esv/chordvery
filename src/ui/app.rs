@@ -5,7 +5,7 @@ use crossterm::event::KeyCode;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph},
     Frame,
 };
 
@@ -169,9 +169,14 @@ impl App {
     }
 
     fn render_title(&self, frame: &mut Frame, area: Rect) {
+        let input = match &self.midi {
+            Some(midi) => midi.port_name(),
+            None => "no MIDI input (see chordvery --list)",
+        };
         let title = Paragraph::new(Line::from(vec![
             Span::styled(" Chordvery ", Theme::title()),
-            Span::styled("─ Chord Discovery Tool", Theme::text_dim()),
+            Span::styled("─ Chord Discovery Tool ─ ", Theme::text_dim()),
+            Span::styled(input, Theme::text_dim()),
         ]));
         frame.render_widget(title, area);
     }
@@ -283,7 +288,7 @@ impl App {
         let x = (area.width.saturating_sub(help_width)) / 2;
         let y = (area.height.saturating_sub(help_height)) / 2;
 
-        let help_area = Rect::new(x, y, help_width, help_height);
+        let help_area = Rect::new(x, y, help_width, help_height).intersection(area);
 
         let help_text = vec![
             Line::from(""),
@@ -324,6 +329,7 @@ impl App {
             .border_style(Theme::border_focused());
 
         let help = Paragraph::new(help_text).block(block);
+        frame.render_widget(Clear, help_area);
         frame.render_widget(help, help_area);
     }
 }
@@ -419,5 +425,16 @@ mod tests {
         assert!(lit_root_keys(&[48, 52, 55]) > 0);
         assert_eq!(lit_root_keys(&[]), 0);
         assert_eq!(lit_root_keys(&[52, 55, 59]), 0);
+    }
+
+    #[test]
+    fn test_title_says_when_there_is_no_midi_input() {
+        let app = App::new();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let content = &terminal.backend().buffer().content;
+        let top: String = content.iter().take(80).map(|c| c.symbol()).collect();
+        assert!(top.contains("no MIDI input"));
     }
 }
