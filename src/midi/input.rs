@@ -7,6 +7,7 @@ use midir::{MidiInput as MidirInput, MidiInputConnection};
 pub struct MidiInput {
     _connection: Option<MidiInputConnection<()>>,
     held_notes: Arc<Mutex<HashSet<u8>>>,
+    port_name: String,
 }
 
 impl MidiInput {
@@ -14,6 +15,7 @@ impl MidiInput {
         Self {
             _connection: None,
             held_notes: Arc::new(Mutex::new(HashSet::new())),
+            port_name: String::new(),
         }
     }
 
@@ -71,11 +73,10 @@ impl MidiInput {
             // midir's connect error is not Sync on ALSA, so `?` cannot convert it
             .map_err(|e| anyhow!("{e}"))?;
 
-        eprintln!("Connected to MIDI port: {}", port_name);
-
         Ok(Self {
             _connection: Some(connection),
             held_notes,
+            port_name,
         })
     }
 
@@ -86,7 +87,11 @@ impl MidiInput {
             return Err(anyhow!("No MIDI ports available"));
         }
 
-        Self::connect(0)
+        Self::connect(default_port(&ports))
+    }
+
+    pub fn port_name(&self) -> &str {
+        &self.port_name
     }
 
     pub fn held_notes(&self) -> HashSet<u8> {
@@ -104,9 +109,25 @@ impl Default for MidiInput {
     }
 }
 
+/// The first port that can be a keyboard. ALSA always lists its "Midi Through"
+/// loopback first, and nothing plays into that.
+fn default_port(ports: &[String]) -> usize {
+    ports
+        .iter()
+        .position(|name| !name.starts_with("Midi Through"))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_default_port_skips_the_alsa_loopback() {
+        let ports = ["Midi Through:Midi Through Port-0 14:0", "KeyStep:0 20:0"].map(String::from);
+        assert_eq!(default_port(&ports), 1);
+        assert_eq!(default_port(&ports[..1]), 0);
+    }
 
     #[test]
     fn test_new() {

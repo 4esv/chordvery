@@ -76,11 +76,13 @@ impl Widget for Piano {
 
         let white_keys = self.white_key_count();
         let natural_width = area.width as usize / white_keys;
-        let key_width = natural_width.clamp(2, MAX_KEY_WIDTH);
+        // One column per key leaves no room for separators, but a narrow terminal
+        // still shows a wide spread.
+        let key_width = natural_width.clamp(1, MAX_KEY_WIDTH);
         let black_key_width = key_width.saturating_sub(1).max(1);
 
         // Calculate centering offset
-        let actual_piano_width = key_width * white_keys;
+        let actual_piano_width = (key_width * white_keys).min(area.width as usize);
         let offset_x = (area.width as usize - actual_piano_width) / 2;
 
         let piano_height = area.height.min(6);
@@ -113,7 +115,7 @@ impl Widget for Piano {
                 }
             }
 
-            if white_key_x + key_width as u16 <= piano_end_x {
+            if key_width > 1 && white_key_x + key_width as u16 <= piano_end_x {
                 for y in area.y..area.y + piano_height {
                     buf.set_string(white_key_x + key_width as u16 - 1, y, "│", Theme::border());
                 }
@@ -212,6 +214,15 @@ mod tests {
 
         assert_eq!(piano.start_midi, 48);
         assert_eq!(piano.num_keys, 25);
+    }
+
+    #[test]
+    fn test_the_whole_keyboard_fits_a_narrow_terminal() {
+        let pressed: HashSet<u8> = [21, 108].into();
+        for width in [10, 40, 78] {
+            let area = Rect::new(0, 0, width, 6);
+            Piano::dynamic(&pressed).render(area, &mut Buffer::empty(area));
+        }
     }
 
     #[test]

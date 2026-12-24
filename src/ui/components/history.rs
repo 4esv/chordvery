@@ -84,9 +84,23 @@ impl Widget for &ChordHistory {
             return;
         }
 
+        // Keep the newest chords in view: leave out the oldest that do not fit.
+        let width = area.width.saturating_sub(2) as usize;
+        let mut used = 0;
+        let shown = self
+            .entries
+            .iter()
+            .rev()
+            .take_while(|e| {
+                used += e.chord.name().len() + if used == 0 { 0 } else { 3 };
+                used <= width
+            })
+            .count();
+        let entries = &self.entries[self.entries.len() - shown..];
+
         let mut spans: Vec<Span> = Vec::new();
 
-        for (i, entry) in self.entries.iter().enumerate() {
+        for (i, entry) in entries.iter().enumerate() {
             let style = if self.fade {
                 Theme::chord_history(entry.age)
             } else {
@@ -95,7 +109,7 @@ impl Widget for &ChordHistory {
 
             spans.push(Span::styled(entry.chord.name(), style));
 
-            if i < self.entries.len() - 1 {
+            if i + 1 < entries.len() {
                 spans.push(Span::styled(" → ", Theme::text_dim()));
             }
         }
@@ -152,6 +166,19 @@ mod tests {
         history.push(Chord::new(Note::new(60), Quality::Major));
 
         assert_eq!(history.entries.len(), 1);
+    }
+
+    #[test]
+    fn test_newest_chord_stays_visible() {
+        let mut history = ChordHistory::new(16);
+        for midi in 60..72 {
+            history.push(Chord::new(Note::new(midi), Quality::Major7));
+        }
+        let area = Rect::new(0, 0, 30, 1);
+        let mut buf = Buffer::empty(area);
+        (&history).render(area, &mut buf);
+        let row: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(row.trim_end().ends_with("Bmaj7"), "{row}");
     }
 
     #[test]
