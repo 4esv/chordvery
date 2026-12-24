@@ -11,7 +11,7 @@ use ratatui::{
 };
 
 use crate::midi::MidiInput;
-use crate::theory::{substitutions_for, Chord, Note, ProgressionTree};
+use crate::theory::{substitutions_for, Chord, Note, ProgressionTree, Quality};
 use crate::ui::components::{ChordHistory, ChordTree, Piano};
 use crate::ui::theme::Theme;
 
@@ -35,13 +35,15 @@ impl Mode {
 }
 
 /// The major key the suggestions count from: a minor chord's relative major, so a
-/// song that opens on A minor is offered the chords of C, not of A major.
+/// song that opens on A minor is offered the chords of C, not of A major. A
+/// diminished chord leads up to its key, as B diminished does to C.
 fn major_key_of(chord: &Chord) -> Note {
-    if chord.quality.is_minor() {
-        Note::new((chord.root.pitch_class() + 3) % 12 + 60)
-    } else {
-        chord.root
-    }
+    let above_root = match chord.quality {
+        Quality::Diminished | Quality::Diminished7 | Quality::HalfDim7 => 1,
+        q if q.is_minor() => 3,
+        _ => 0,
+    };
+    Note::new((chord.root.pitch_class() + above_root) % 12 + 60)
 }
 
 pub struct App {
@@ -56,8 +58,13 @@ pub struct App {
     pub show_help: bool,
     key: Option<Note>,
     last_notes: HashSet<u8>,
-    /// When the held notes last gained a key and are still waiting to be named.
+    /// When the held notes last changed, while a newly struck key waits to be named.
     unnamed_since: Option<Instant>,
+    /// The keys down when the last one was struck, less any left over from the
+    /// chord before.
+    struck: HashSet<u8>,
+    /// The keys of the last named chord that have been down ever since.
+    held_over: HashSet<u8>,
 }
 
 impl Default for App {
@@ -81,6 +88,8 @@ impl App {
             key: None,
             last_notes: HashSet::new(),
             unnamed_since: None,
+            struck: HashSet::new(),
+            held_over: HashSet::new(),
         }
     }
 
@@ -116,49 +125,58 @@ impl App {
     }
 
     pub fn tick(&mut self) {
-        let notes = self
+        let changes = self
             .midi
             .as_ref()
-            .map(|m| m.held_notes())
+            .map(|m| m.take_changes())
             .unwrap_or_default();
 
-        self.play(notes, Instant::now());
+        for (at, notes) in changes {
+            self.play(notes, at);
+        }
+        self.play(self.last_notes.clone(), Instant::now());
         self.history.tick();
     }
 
-    /// Takes the keys held at `now`. Lifting keys names nothing: a hand that comes
-    /// off a chord one finger at a time has not played the chords left on the way.
+    /// Takes the keys held at `now`. A chord is named once the hand holds still.
+    /// Lifting keys names nothing: a hand that comes off a chord one finger at a
+    /// time has not played the chords left on the way.
     fn play(&mut self, notes: HashSet<u8>, now: Instant) {
-        if notes != self.last_notes {
-            if !notes.is_subset(&self.last_notes) {
-                self.unnamed_since = Some(now);
-            } else if notes.is_empty() {
-                // A chord tapped faster than it settles still counts.
-                if self.unnamed_since.take().is_some() {
-                    self.name_chord(&self.last_notes.clone());
-                }
-            }
-            self.last_notes = notes;
-        }
-
         if self
             .unnamed_since
-            .is_some_and(|since| now.duration_since(since) >= SETTLE)
+            .is_some_and(|since| now.saturating_duration_since(since) >= SETTLE)
         {
-            self.unnamed_since = None;
             self.name_chord(&self.last_notes.clone());
         }
+
+        if notes == self.last_notes {
+            return;
+        }
+        if !notes.is_subset(&self.last_notes) {
+            self.unnamed_since = Some(now);
+            self.struck = notes.clone();
+        } else if self.unnamed_since.is_some() {
+            if notes.is_empty() {
+                // A chord tapped faster than it settles still counts.
+                self.name_chord(&self.struck.clone());
+            } else {
+                self.unnamed_since = Some(now);
+                let held_over = &self.held_over;
+                self.struck
+                    .retain(|n| notes.contains(n) || !held_over.contains(n));
+            }
+        }
+        self.held_over.retain(|n| notes.contains(n));
+        self.last_notes = notes;
     }
 
     fn name_chord(&mut self, notes: &HashSet<u8>) {
+        self.unnamed_since = None;
+        self.held_over = notes.clone();
         if let Some(chord) = Chord::detect(notes) {
-            if self.current_chord.as_ref().map(|c| c.name()) != Some(chord.name()) {
-                self.history.push(chord.clone());
-
-                if self.key.is_none() {
-                    self.key = Some(major_key_of(&chord));
-                }
-            }
+            // The history leaves out a repeat of its newest chord.
+            self.history.push(chord.clone());
+            self.key.get_or_insert(major_key_of(&chord));
             self.current_chord = Some(chord);
         }
     }
@@ -522,6 +540,52 @@ mod tests {
     fn test_a_minor_opening_counts_from_the_relative_major() {
         let mut app = App::new();
         play_all(&mut app, &[(0, &[57, 60, 64]), (100, &[57, 60, 64])]);
+        assert_eq!(app.key.map(|k| k.name()), Some("C"));
+    }
+    #[test]
+    fn test_a_tapped_chord_released_unevenly_is_named_whole() {
+        let mut app = App::new();
+        play_all(
+            &mut app,
+            &[
+                (0, &[60, 64, 67, 71]),
+                (30, &[64, 67, 71]),
+                (55, &[67]),
+                (70, &[]),
+            ],
+        );
+        assert_eq!(played(&app), ["Cmaj7"]);
+    }
+
+    #[test]
+    fn test_keys_left_over_from_the_last_chord_are_not_in_the_next() {
+        let mut app = App::new();
+        play_all(
+            &mut app,
+            &[
+                (0, &[60, 64, 67]),
+                (100, &[60, 64, 67, 65, 69]),
+                (120, &[60, 65, 69]),
+                (140, &[]),
+            ],
+        );
+        assert_eq!(played(&app), ["C", "F/C"]);
+    }
+
+    #[test]
+    fn test_the_same_chord_counts_again_after_a_clear() {
+        let mut app = App::new();
+        play_all(&mut app, &[(0, &[60, 64, 67]), (30, &[])]);
+        app.handle_key(KeyCode::Char('c'));
+        play_all(&mut app, &[(0, &[60, 64, 67]), (30, &[])]);
+        assert_eq!(played(&app), ["C"]);
+        assert_eq!(app.key.map(|k| k.name()), Some("C"));
+    }
+
+    #[test]
+    fn test_a_diminished_opening_leads_up_to_its_key() {
+        let mut app = App::new();
+        play_all(&mut app, &[(0, &[59, 62, 65]), (100, &[59, 62, 65])]);
         assert_eq!(app.key.map(|k| k.name()), Some("C"));
     }
 }
