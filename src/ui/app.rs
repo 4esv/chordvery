@@ -224,7 +224,15 @@ impl App {
         frame.render_widget(block, area);
 
         let notes = self.last_notes.clone();
-        let root = self.current_chord.as_ref().map(|c| c.root.midi);
+        // Chords carry their root in a fixed octave, so light the held key with that
+        // pitch, and none when it is not held.
+        let root = self.current_chord.as_ref().and_then(|c| {
+            notes
+                .iter()
+                .copied()
+                .filter(|&n| n % 12 == c.root.pitch_class())
+                .min()
+        });
 
         let piano = Piano::dynamic(&notes).pressed(notes).root(root);
         frame.render_widget(piano, inner);
@@ -385,5 +393,31 @@ mod tests {
 
         app.handle_key(KeyCode::Char('s'));
         assert!(!app.show_substitutions);
+    }
+
+    fn lit_root_keys(held: &[u8]) -> usize {
+        let mut app = App::new();
+        app.current_chord = Some(Chord::new(Note::new(60), crate::theory::Quality::Major));
+        app.last_notes = held.iter().copied().collect();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .filter(|c| {
+                c.bg == Theme::white_key_root().bg.unwrap()
+                    && c.fg == Theme::white_key_root().fg.unwrap()
+            })
+            .count()
+    }
+
+    #[test]
+    fn test_root_highlight_follows_the_held_key() {
+        assert!(lit_root_keys(&[48, 52, 55]) > 0);
+        assert_eq!(lit_root_keys(&[]), 0);
+        assert_eq!(lit_root_keys(&[52, 55, 59]), 0);
     }
 }

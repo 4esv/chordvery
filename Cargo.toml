@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "TUI chord finder with MIDI input and progression suggestions"
 license = "MIT"
+rust-version = "1.88"
 
 [dependencies]
 # Terminal UI
@@ -19,5 +20,3 @@ clap = { version = "4", features = ["derive"] }
 # Utilities
 anyhow = "1.0"
 thiserror = "2"
-
-[dev-dependencies]
