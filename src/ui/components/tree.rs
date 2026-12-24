@@ -1,6 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
+    style::Style,
     text::{Line, Span},
     widgets::Widget,
 };
@@ -58,89 +59,105 @@ impl ChordTree {
             return;
         };
 
-        // Calculate vertical space needed
-        let progression_lines = 5; // Current chord plus 2 levels of suggestions
+        // Two levels need a row for each of the four leaves; a short area gets one level.
+        let tree_rows: u16 = if area.height >= 7 { 7 } else { 3 };
         let sub_lines = if self.show_substitutions {
             self.substitutions.len().min(4) // Show max 4 substitutions
         } else {
             0
         };
 
-        let total_lines = progression_lines + sub_lines + if sub_lines > 0 { 1 } else { 0 };
-        let start_y = area.y + (area.height.saturating_sub(total_lines as u16)) / 2;
-
-        let center_y = start_y + 2; // Center the progression tree
-        let col_width = area.width / 4;
+        let total_lines = tree_rows
+            + if sub_lines > 0 {
+                sub_lines as u16 + 1
+            } else {
+                0
+            };
+        let start_y = area.y + area.height.saturating_sub(total_lines) / 2;
+        let center_y = start_y + tree_rows / 2;
+        // How far the first level sits above and below the current chord.
+        let spread = if tree_rows == 7 { 2 } else { 1 };
 
         let current_x = area.x + 1;
         let current_name = node.chord.name();
-        let line = Line::from(vec![Span::styled(&current_name, Theme::tree_current())]);
-        buf.set_line(current_x, center_y, &line, col_width);
+        put(
+            buf,
+            area,
+            current_x,
+            center_y,
+            &current_name,
+            Theme::tree_current(),
+        );
 
-        let connector_x = current_x + current_name.len() as u16 + 1;
-        buf.set_string(connector_x, center_y, "─┬─", Theme::tree_connector());
-
-        if let Some(left) = &node.left {
-            let left_y = center_y.saturating_sub(1);
-            buf.set_string(connector_x + 1, left_y, "┌", Theme::tree_connector());
-            buf.set_string(connector_x + 2, left_y, "─", Theme::tree_connector());
-
-            let left_x = connector_x + 4;
-            let left_name = left.chord.name();
-            let line = Line::from(vec![Span::styled(&left_name, Theme::tree_expected())]);
-            buf.set_line(left_x, left_y, &line, col_width);
-
-            if let (Some(ll), Some(lr)) = (&left.left, &left.right) {
-                let ll_x = left_x + left_name.len() as u16 + 1;
-                buf.set_string(ll_x, left_y, "─┬─", Theme::tree_connector());
-
-                let ll_y = left_y.saturating_sub(1);
-                buf.set_string(ll_x + 1, ll_y, "┌", Theme::tree_connector());
-                let ll_name = ll.chord.name();
-                buf.set_string(ll_x + 3, ll_y, &ll_name, Theme::tree_expected());
-
-                let lr_y = left_y + 1;
-                if lr_y < area.y + area.height {
-                    buf.set_string(ll_x + 1, lr_y, "└", Theme::tree_connector());
-                    let lr_name = lr.chord.name();
-                    buf.set_string(ll_x + 3, lr_y, &lr_name, Theme::tree_surprise());
-                }
+        let junction_x = current_x + current_name.len() as u16 + 1;
+        put(
+            buf,
+            area,
+            junction_x,
+            center_y,
+            "─┤",
+            Theme::tree_connector(),
+        );
+        let branch_x = junction_x + 1;
+        for y in center_y - spread + 1..center_y + spread {
+            if y != center_y {
+                put(buf, area, branch_x, y, "│", Theme::tree_connector());
             }
         }
 
-        if let Some(right) = &node.right {
-            let right_y = center_y + 1;
-            if right_y < area.y + area.height {
-                buf.set_string(connector_x + 1, right_y, "└", Theme::tree_connector());
-                buf.set_string(connector_x + 2, right_y, "─", Theme::tree_connector());
+        let name_width = [&node.left, &node.right]
+            .iter()
+            .filter_map(|n| n.as_ref().map(|n| n.chord.name().len() as u16))
+            .max()
+            .unwrap_or(0);
 
-                let right_x = connector_x + 4;
-                let right_name = right.chord.name();
-                let line = Line::from(vec![Span::styled(&right_name, Theme::tree_surprise())]);
-                buf.set_line(right_x, right_y, &line, col_width);
+        let branches = [
+            (&node.left, center_y - spread, "┌─", Theme::tree_expected()),
+            (&node.right, center_y + spread, "└─", Theme::tree_surprise()),
+        ];
+        for (child, y, corner, style) in branches {
+            let Some(child) = child else { continue };
+            let name = child.chord.name();
+            let name_x = branch_x + 3;
+            put(buf, area, branch_x, y, corner, Theme::tree_connector());
+            put(buf, area, name_x, y, &name, style);
 
-                if let (Some(rl), Some(rr)) = (&right.left, &right.right) {
-                    let rl_x = right_x + right_name.len() as u16 + 1;
-                    buf.set_string(rl_x, right_y, "─┬─", Theme::tree_connector());
-
-                    let rl_y = right_y;
-                    buf.set_string(rl_x + 1, rl_y - 1, "┌", Theme::tree_connector());
-                    let rl_name = rl.chord.name();
-                    buf.set_string(rl_x + 3, rl_y - 1, &rl_name, Theme::tree_expected());
-
-                    let rr_y = right_y + 1;
-                    if rr_y < area.y + area.height {
-                        buf.set_string(rl_x + 1, rr_y, "└", Theme::tree_connector());
-                        let rr_name = rr.chord.name();
-                        buf.set_string(rl_x + 3, rr_y, &rr_name, Theme::tree_surprise());
-                    }
-                }
+            if tree_rows < 7 {
+                continue;
             }
+            let (Some(first), Some(second)) = (&child.left, &child.right) else {
+                continue;
+            };
+            // Pad short names so both forks line up.
+            let fill_x = name_x + name.len() as u16 + 1;
+            let fill = "─".repeat((name_width - name.len() as u16 + 1) as usize);
+            put(buf, area, fill_x, y, &fill, Theme::tree_connector());
+            let fork_x = name_x + name_width + 2;
+            put(buf, area, fork_x, y, "┤", Theme::tree_connector());
+
+            put(buf, area, fork_x, y - 1, "┌─", Theme::tree_connector());
+            put(
+                buf,
+                area,
+                fork_x + 3,
+                y - 1,
+                &first.chord.name(),
+                Theme::tree_expected(),
+            );
+            put(buf, area, fork_x, y + 1, "└─", Theme::tree_connector());
+            put(
+                buf,
+                area,
+                fork_x + 3,
+                y + 1,
+                &second.chord.name(),
+                Theme::tree_surprise(),
+            );
         }
 
         // Render substitutions below the tree
         if self.show_substitutions && !self.substitutions.is_empty() {
-            let sub_start_y = center_y + 3;
+            let sub_start_y = start_y + tree_rows;
 
             // Separator line
             if sub_start_y < area.y + area.height {
@@ -166,6 +183,13 @@ impl ChordTree {
                 );
             }
         }
+    }
+}
+
+/// Writes `text`, cut off at the edge of `area`.
+fn put(buf: &mut Buffer, area: Rect, x: u16, y: u16, text: &str, style: Style) {
+    if x < area.right() && y >= area.top() && y < area.bottom() {
+        buf.set_stringn(x, y, text, (area.right() - x) as usize, style);
     }
 }
 
@@ -225,5 +249,40 @@ mod tests {
         assert!(content.contains("C"));
         assert!(content.contains("F"));
         assert!(content.contains("Am"));
+    }
+
+    fn rows(height: u16) -> Vec<String> {
+        let chord = Chord::new(Note::new(62), Quality::Minor7);
+        let node = crate::theory::ProgressionTree::new().suggest(&chord, None);
+        let area = Rect::new(0, 0, 40, height);
+        let mut buf = Buffer::empty(area);
+        ChordTree::new().root(node).render(area, &mut buf);
+        (0..height)
+            .map(|y| {
+                let row: String = (0..40).map(|x| buf[(x, y)].symbol()).collect();
+                row.trim_end().to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_labels_do_not_overwrite_each_other() {
+        assert_eq!(
+            rows(7),
+            [
+                "             ┌─ A",
+                "      ┌─ G ──┤",
+                "      │      └─ D",
+                " Dm7 ─┤",
+                "      │      ┌─ Em",
+                "      └─ Bm ─┤",
+                "             └─ G",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_short_area_shows_one_level() {
+        assert_eq!(rows(5), ["", "      ┌─ G", " Dm7 ─┤", "      └─ Bm", ""]);
     }
 }
