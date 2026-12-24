@@ -90,13 +90,13 @@ impl ProgressionTree {
         let right_root = Note::new((key.pitch_class() + right_interval) % 12 + 60);
 
         let left_quality = if self.extended_mode {
-            self.extend_quality(left_quality)
+            self.extend_quality(left_quality, left_interval)
         } else {
             left_quality
         };
 
         let right_quality = if self.extended_mode {
-            self.extend_quality(right_quality)
+            self.extend_quality(right_quality, right_interval)
         } else {
             right_quality
         };
@@ -107,8 +107,10 @@ impl ProgressionTree {
         )
     }
 
-    fn extend_quality(&self, quality: Quality) -> Quality {
+    /// The seventh chord on a degree of the major key.
+    fn extend_quality(&self, quality: Quality, degree: u8) -> Quality {
         match quality {
+            Quality::Major if degree == 7 => Quality::Dominant7,
             Quality::Major => Quality::Major7,
             Quality::Minor => Quality::Minor7,
             _ => quality,
@@ -172,6 +174,17 @@ mod tests {
         let right = result.right.as_ref().unwrap();
         assert!(right.left.is_some());
         assert!(right.right.is_some());
+    }
+
+    #[test]
+    fn test_extended_five_chord_is_dominant() {
+        let mut tree = ProgressionTree::new();
+        tree.set_extended(true);
+        let f = Chord::new(Note::new(65), Quality::Major);
+
+        let result = tree.suggest(&f, Some(Note::new(60)));
+
+        assert_eq!(result.left.unwrap().chord.name(), "G7");
     }
 
     #[test]

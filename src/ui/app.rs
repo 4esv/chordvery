@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossterm::event::KeyCode;
@@ -13,6 +14,10 @@ use crate::midi::MidiInput;
 use crate::theory::{substitutions_for, Chord, Note, ProgressionTree};
 use crate::ui::components::{ChordHistory, ChordTree, Piano};
 use crate::ui::theme::Theme;
+
+/// How long the held notes must stay put before they are named, so the fingers of
+/// one chord landing a few milliseconds apart do not name a chord each.
+const SETTLE: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -29,6 +34,16 @@ impl Mode {
     }
 }
 
+/// The major key the suggestions count from: a minor chord's relative major, so a
+/// song that opens on A minor is offered the chords of C, not of A major.
+fn major_key_of(chord: &Chord) -> Note {
+    if chord.quality.is_minor() {
+        Note::new((chord.root.pitch_class() + 3) % 12 + 60)
+    } else {
+        chord.root
+    }
+}
+
 pub struct App {
     pub mode: Mode,
     pub midi: Option<MidiInput>,
@@ -41,6 +56,8 @@ pub struct App {
     pub show_help: bool,
     key: Option<Note>,
     last_notes: HashSet<u8>,
+    /// When the held notes last gained a key and are still waiting to be named.
+    unnamed_since: Option<Instant>,
 }
 
 impl Default for App {
@@ -63,6 +80,7 @@ impl App {
             show_help: false,
             key: None,
             last_notes: HashSet::new(),
+            unnamed_since: None,
         }
     }
 
@@ -104,22 +122,45 @@ impl App {
             .map(|m| m.held_notes())
             .unwrap_or_default();
 
+        self.play(notes, Instant::now());
+        self.history.tick();
+    }
+
+    /// Takes the keys held at `now`. Lifting keys names nothing: a hand that comes
+    /// off a chord one finger at a time has not played the chords left on the way.
+    fn play(&mut self, notes: HashSet<u8>, now: Instant) {
         if notes != self.last_notes {
-            self.last_notes = notes.clone();
-
-            if let Some(chord) = Chord::detect(&notes) {
-                if self.current_chord.as_ref().map(|c| c.name()) != Some(chord.name()) {
-                    self.history.push(chord.clone());
-
-                    if self.key.is_none() {
-                        self.key = Some(chord.root);
-                    }
+            if !notes.is_subset(&self.last_notes) {
+                self.unnamed_since = Some(now);
+            } else if notes.is_empty() {
+                // A chord tapped faster than it settles still counts.
+                if self.unnamed_since.take().is_some() {
+                    self.name_chord(&self.last_notes.clone());
                 }
-                self.current_chord = Some(chord);
             }
+            self.last_notes = notes;
         }
 
-        self.history.tick();
+        if self
+            .unnamed_since
+            .is_some_and(|since| now.duration_since(since) >= SETTLE)
+        {
+            self.unnamed_since = None;
+            self.name_chord(&self.last_notes.clone());
+        }
+    }
+
+    fn name_chord(&mut self, notes: &HashSet<u8>) {
+        if let Some(chord) = Chord::detect(notes) {
+            if self.current_chord.as_ref().map(|c| c.name()) != Some(chord.name()) {
+                self.history.push(chord.clone());
+
+                if self.key.is_none() {
+                    self.key = Some(major_key_of(&chord));
+                }
+            }
+            self.current_chord = Some(chord);
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyCode) {
@@ -436,5 +477,51 @@ mod tests {
         let content = &terminal.backend().buffer().content;
         let top: String = content.iter().take(80).map(|c| c.symbol()).collect();
         assert!(top.contains("no MIDI input"));
+    }
+
+    fn play_all(app: &mut App, steps: &[(u64, &[u8])]) {
+        let start = Instant::now();
+        for &(ms, held) in steps {
+            let notes = held.iter().copied().collect();
+            app.play(notes, start + Duration::from_millis(ms));
+        }
+    }
+
+    fn played(app: &App) -> Vec<String> {
+        app.history
+            .entries()
+            .iter()
+            .map(|e| e.chord.name())
+            .collect()
+    }
+
+    #[test]
+    fn test_rolled_and_released_chord_is_named_once() {
+        let mut app = App::new();
+        play_all(
+            &mut app,
+            &[
+                (0, &[60, 64, 67]),
+                (10, &[60, 64, 67, 71]),
+                (80, &[60, 64, 67, 71]),
+                (500, &[64, 67, 71]),
+                (700, &[]),
+            ],
+        );
+        assert_eq!(played(&app), ["Cmaj7"]);
+    }
+
+    #[test]
+    fn test_a_tapped_chord_still_counts() {
+        let mut app = App::new();
+        play_all(&mut app, &[(0, &[60, 64, 67]), (30, &[])]);
+        assert_eq!(played(&app), ["C"]);
+    }
+
+    #[test]
+    fn test_a_minor_opening_counts_from_the_relative_major() {
+        let mut app = App::new();
+        play_all(&mut app, &[(0, &[57, 60, 64]), (100, &[57, 60, 64])]);
+        assert_eq!(app.key.map(|k| k.name()), Some("C"));
     }
 }
